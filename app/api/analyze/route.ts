@@ -1,11 +1,10 @@
-import { GoogleGenerativeAI } from '@google/generative-ai'
 import { NextRequest, NextResponse } from 'next/server'
+import { ai, GEMINI_MODEL } from '@/lib/gemini'
 import { DiagnosisResultSchema } from '@/lib/schemas'
 import { buildDiagnosisPrompt } from '@/lib/prompt-builder'
 import type { DiagnosisAnswers } from '@/components/diagnosis-screen'
 import { logUsage } from '@/lib/logUsage'
-
-const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY!)
+import type { Part } from '@google/genai'
 
 export async function POST(request: NextRequest) {
   try {
@@ -16,30 +15,32 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: '問診情報が必要です' }, { status: 400 })
     }
 
-    const model = genAI.getGenerativeModel({
-      model: 'gemini-2.5-flash',
-      generationConfig: { responseMimeType: 'application/json' },
-    })
-
     const prompt = buildDiagnosisPrompt(answers, !!image)
-    const parts: Parameters<typeof model.generateContent>[0] = []
+    const parts: Part[] = []
 
     if (image) {
       const base64Data = image.replace(/^data:image\/\w+;base64,/, '')
-      const mimeType = (image.match(/^data:(image\/\w+);base64,/)?.[1] ?? 'image/jpeg') as 'image/jpeg' | 'image/png' | 'image/webp'
-      parts.push({ inlineData: { data: base64Data, mimeType } })
+      const mimeType = image.match(/^data:(image\/\w+);base64,/)?.[1] ?? 'image/jpeg'
+      parts.push({
+        inlineData: { data: base64Data, mimeType },
+      })
     }
 
     parts.push({ text: prompt })
 
-    const result = await model.generateContent(parts)
-    const responseText = result.response.text()
+    const result = await ai.models.generateContent({
+      model: GEMINI_MODEL,
+      contents: [{ role: 'user', parts }],
+      config: { responseMimeType: 'application/json' },
+    })
+
+    const responseText = result.text ?? ''
 
     logUsage({
       project: 'skin-diagnosis',
-      model: 'gemini-2.5-flash',
-      inputTokens: result.response.usageMetadata?.promptTokenCount ?? 0,
-      outputTokens: result.response.usageMetadata?.candidatesTokenCount ?? 0,
+      model: GEMINI_MODEL,
+      inputTokens: result.usageMetadata?.promptTokenCount ?? 0,
+      outputTokens: result.usageMetadata?.candidatesTokenCount ?? 0,
     })
 
     let parsed: unknown
